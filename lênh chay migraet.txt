@@ -1,0 +1,10 @@
+npx sequelize-cli migration:generate --name create-conts-table
+
+
+npx sequelize-cli db:migrate
+
+Undo all (lùi toàn bộ):
+npx sequelize-cli db:migrate:undo:all
+
+Undo last migration (một bước):
+npx sequelize-cli db:migrate:undo

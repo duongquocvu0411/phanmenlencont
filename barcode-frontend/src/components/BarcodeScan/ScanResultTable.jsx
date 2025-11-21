@@ -5,7 +5,7 @@ import DeleteConfirmModal from "../Modals/DeleteConfirmModal";
 import EditQtyModal from "../Modals/EditQtyModal";
 
 
-/**
+/** 
  * ScanResultTable (updated)
  * Props:
  * - items: Array<{ id, code, qty, status }>

@@ -2,19 +2,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Modal, Button, ListGroup, Spinner, Form, Row, Col, InputGroup, Pagination } from "react-bootstrap";
 import { toast } from "react-toastify";
-import { fetchConts } from "../api/mockApi";
-
-/**
- * ContSelector with:
- * - search by id/name/status
- * - filter by status (All / open / closed / success / maintenance)
- * - client-side pagination (20 items per page) using react-bootstrap Pagination
- *
- * Props:
- * - show: boolean
- * - onHide: fn
- * - onSelect: fn(cont)
- */
+import { getConts } from "../api/cont.api"; // <-- new
 
 const PAGE_SIZE = 20;
 
@@ -42,16 +30,17 @@ const ContSelector = ({ show, onHide, onSelect }) => {
       if (!mounted) return;
       setLoading(true);
       try {
-        const data = await fetchConts();
+        // you can pass query params to getConts({ q: '...', status: '...' }) if server supports
+        const data = await getConts(); // API returns array of conts (data)
         if (!mounted) return;
-        setConts(data || []);
+        setConts(Array.isArray(data) ? data : []);
         setSelectedId(null);
         setQuery("");
         setStatusFilter("all");
         setPage(1);
       } catch (err) {
         console.error("fetchConts error", err);
-        if (mounted) toast.error("Lấy danh sách cont thất bại");
+        if (mounted) toast.error("Lấy danh sách cont thất bại: " + (err.message || ""));
       } finally {
         if (mounted) setLoading(false);
       }
@@ -63,23 +52,20 @@ const ContSelector = ({ show, onHide, onSelect }) => {
     };
   }, [show]);
 
-  // filtered list
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return conts.filter((c) => {
       const matchesStatus = statusFilter === "all" ? true : String(c.status).toLowerCase() === statusFilter;
       if (!matchesStatus) return false;
       if (!q) return true;
-      return String(c.id).toLowerCase().includes(q) || c.name.toLowerCase().includes(q) || c.status.toLowerCase().includes(q);
+      return String(c.id).toLowerCase().includes(q) || (c.name || "").toLowerCase().includes(q) || (c.status || "").toLowerCase().includes(q);
     });
   }, [conts, query, statusFilter]);
 
-  // pagination
   const total = filtered.length;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   useEffect(() => {
-    // reset to page 1 when filters change
     setPage(1);
   }, [query, statusFilter, show]);
 
@@ -101,7 +87,6 @@ const ContSelector = ({ show, onHide, onSelect }) => {
     setPage(np);
   };
 
-  // build page numbers for Pagination (compact with ellipses)
   const pageElements = useMemo(() => {
     const items = [];
     const maxButtons = 7;
@@ -190,7 +175,6 @@ const ContSelector = ({ show, onHide, onSelect }) => {
               {pageItems.length === 0 && <div style={{ padding: 12 }}>Không tìm thấy cont</div>}
             </ListGroup>
 
-            {/* Pagination (react-bootstrap) */}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12 }}>
               <div>
                 <Pagination size="sm">

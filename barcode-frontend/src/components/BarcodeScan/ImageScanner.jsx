@@ -18,7 +18,7 @@ const result = await readerZX.decodeFromImageUrl(objectUrl);
 if (result) {
 const code = result.getText();
 onScan && onScan(code, "success");
-toast.success(`Đã quét từ ảnh: ${code}`, { autoClose: 1000 });
+//toast.success(`Đã quét từ ảnh: ${code}`, { autoClose: 1000 });
 } else {
 throw new Error("Không đọc được mã");
 }

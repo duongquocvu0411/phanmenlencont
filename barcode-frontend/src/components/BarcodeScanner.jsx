@@ -9,6 +9,10 @@ import ContSelector from "./ContSelector";
 import { fetchConts } from "../api/mockApi"; // <-- dùng để revalidate (nếu cần)
 import ContHistoryModal from "./Modals/ContHistoryModal";
 import ContLoadedListModal from "./Modals/ContLoadedListModal";
+import { updateContStatus } from "../api/cont.api";
+import { loadCont } from "../api/loadCont.api";
+import { checkCont } from "../api/cont.api";
+import ClearCacheConfirmModal from "./Modals/ClearCacheConfirmModal";
 
 /**
  * BarcodeScanner (updated & robust)
@@ -28,6 +32,7 @@ const BarcodeScanner = () => {
   const [cameraEnabled, setCameraEnabled] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [showLoadedList, setShowLoadedList] = useState(false);
+  const [showClearCacheModal, setShowClearCacheModal] = useState(false);
 
   const lastAcceptedRef = useRef(null);
   const lastAcceptedAtRef = useRef(0);
@@ -213,18 +218,24 @@ const BarcodeScanner = () => {
   };
 
   // finishAndSend
-  const finishAndSend = () => {
-    if (!selectedCont) {
-      toast.warn("Chưa chọn cont");
-      setShowSelector(true);
-      return;
-    }
-    if (isContFinalized) {
-      toast.warn(`Cont ${selectedCont.name} đã kết thúc. Không thể kết thúc lại.`);
-      return;
-    }
-    if (!window.confirm(`Bạn chắc chắn muốn KẾT THÚC cont ${selectedCont.name} ?`)) return;
+  const finishAndSend = async () => {
+  if (!selectedCont) {
+    toast.warn("Chưa chọn cont");
+    setShowSelector(true);
+    return;
+  }
+  if (isContFinalized) {
+    toast.warn(`Cont ${selectedCont.name} đã kết thúc. Không thể kết thúc lại.`);
+    return;
+  }
+  if (!window.confirm(`Bạn chắc chắn muốn KẾT THÚC cont ${selectedCont.name} ?`)) return;
 
+  setIsSending(true);
+  try {
+    // Gọi API cập nhật status -> "Success"
+    await updateContStatus(selectedCont.id, "Success");
+
+    // nếu thành công -> xóa storage, clear items và bỏ chọn cont
     try {
       if (storageKey) localStorage.removeItem(storageKey);
     } catch (err) {
@@ -233,10 +244,25 @@ const BarcodeScanner = () => {
 
     setItems([]);
     toast.success(`Đã kết thúc lên cont ${selectedCont.name}.`);
+
+    // cập nhật UI: bỏ chọn cont và remove saved cont
     setSelectedCont(null);
-    localStorage.removeItem(SELECTED_CONT_KEY);
+    try {
+      localStorage.removeItem(SELECTED_CONT_KEY);
+    } catch (err) {
+      console.error("remove selected cont", err);
+    }
     setShowSelector(true);
-  };
+  } catch (err) {
+    console.error("finishAndSend failed", err);
+    // nếu backend trả lỗi, thông báo và giữ data để người dùng thử lại
+    const msg = err?.message || (err?.payload?.message) || "Cập nhật status thất bại";
+    toast.error(`Kết thúc cont thất bại: ${msg}`);
+  } finally {
+    setIsSending(false);
+  }
+};
+
 
   const handleChangeCont = () => {
     if (!selectedCont) {
@@ -249,34 +275,62 @@ const BarcodeScanner = () => {
     setShowSelector(true);
   };
 
-  const sendBarcodes = async () => {
-    if (!selectedCont) {
-      toast.warn("Chưa chọn cont");
-      setShowSelector(true);
-      return;
-    }
-    if (isContFinalized) {
-      toast.warn(`Cont ${selectedCont.name} đã kết thúc. Không thể gửi dữ liệu cho cont này.`);
-      return;
-    }
-    if (!items.length) {
-      toast.info("Không có dữ liệu để gửi.");
-      return;
-    }
-    setIsSending(true);
-    try {
-      await new Promise((r) => setTimeout(r, 1000));
-      console.log("Gửi dữ liệu (mock):", items);
-      setItems([]);
-      if (storageKey) localStorage.removeItem(storageKey);
-      toast.success("Gửi thành công (mock)");
-    } catch (err) {
-      console.error(err);
-      toast.error("Gửi thất bại. Dữ liệu vẫn được lưu tạm.");
-    } finally {
-      setIsSending(false);
-    }
-  };
+ const sendBarcodes = async () => {
+if (!selectedCont) {
+toast.warn("Chưa chọn cont");
+setShowSelector(true);
+return;
+}
+if (isContFinalized) {
+toast.warn(`Cont ${selectedCont.name} đã kết thúc. Không thể gửi dữ liệu cho cont này.`);
+return;
+}
+if (!items.length) {
+toast.info("Không có dữ liệu để gửi.");
+return;
+}
+
+
+setIsSending(true);
+try {
+// transform items -> API expects { name, quantity }
+const payloadItems = items.map((it) => ({ name: it.code, quantity: Number(it.qty) || 1 }));
+
+
+const resp = await loadCont(selectedCont.id, payloadItems);
+
+
+// resp expected like: { success: true, data: [...] }
+if (resp && resp.success) {
+// Optionally: you can inspect resp.data for updated loaded/remaining info
+setItems([]);
+if (storageKey) localStorage.removeItem(storageKey);
+toast.success("Gửi thành công");
+
+
+// If server returns updated cont info you may want to update selectedCont
+// e.g. resp.data[0]?.contId or loaded/remaining fields. Here we attempt to update
+try {
+const updatedItem = Array.isArray(resp.data) && resp.data.length ? resp.data[0] : null;
+if (updatedItem && updatedItem.contId && String(updatedItem.contId) === String(selectedCont.id)) {
+// merge basic fields into selectedCont
+setSelectedCont((prev) => ({ ...prev, ...{ loaded: updatedItem.loaded ?? prev.loaded, status: prev.status } }));
+}
+} catch (err) {
+console.log(err);
+}
+} else {
+const msg = (resp && resp.message) || "Gửi thất bại";
+toast.error(msg);
+}
+} catch (err) {
+console.error("sendBarcodes failed", err);
+const msg = err?.message || "Gửi thất bại. Dữ liệu vẫn được lưu tạm.";
+toast.error(msg);
+} finally {
+setIsSending(false);
+}
+};
 
   const resetList = () => {
     if (isContFinalized) {
@@ -305,6 +359,35 @@ const BarcodeScanner = () => {
     }
     setItems(updated);
   };
+
+// open modal (khi ấn nút)
+const handleOpenClearCache = () => {
+  if (!selectedCont) {
+    toast.warn("Chưa chọn cont để xóa bộ nhớ đệm.");
+    setShowSelector(true);
+    return;
+  }
+
+  // nếu cont đã finalized, vẫn cho phép xóa cache nhưng cảnh báo
+  setShowClearCacheModal(true);
+};
+
+// confirm clear cache
+const handleConfirmClearCache = () => {
+  try {
+    if (storageKey) {
+      localStorage.removeItem(storageKey);
+    }
+    // optionally remove selected cont saved? we keep cont selected but remove pending items
+    setItems([]);
+    toast.success("Đã xóa bộ nhớ đệm cho cont hiện tại.");
+  } catch (err) {
+    console.error("clear cache failed", err);
+    toast.error("Xóa bộ nhớ đệm thất bại");
+  } finally {
+    setShowClearCacheModal(false);
+  }
+};
 
   return (
     <div style={{ padding: 20, maxWidth: 1024, margin: "0 auto" }}>
@@ -339,6 +422,9 @@ const BarcodeScanner = () => {
 
               <button onClick={() => setShowLoadedList(true)} style={{ marginLeft: 8 }}>
                 Danh sách đã lên
+              </button>
+              <button onClick={handleOpenClearCache} style={{ marginRight: 8, background: "#dc3545", color: "#fff", border: "none", padding: "8px 12px", borderRadius: 4 }}>
+                Xóa bộ nhớ đệm
               </button>
             </>
           ) : (
@@ -385,7 +471,17 @@ const BarcodeScanner = () => {
             {isContFinalized ? (
               <div style={{ padding: 10, color: "#666" }}>Upload bị vô hiệu hóa vì cont đã kết thúc</div>
             ) : (
-              <ImageScanner onScan={handleImageScan} />
+              <ImageScanner
+                  onScan={handleImageScan}             // existing handler to add the code into items
+                  selectedCont={selectedCont}
+                  items={items}
+                  checkCont={checkCont}
+                  onCheckResult={(data) => {
+                    // data: array of check results, trả về từ server
+                    console.log("Check result from image scan:", data);
+                    // bạn có thể show modal chi tiết, highlight hàng trong ScanResultTable, hoặc auto-chỉnh qty...
+                  }}
+                />
             )}
           </div>
 
@@ -413,6 +509,13 @@ const BarcodeScanner = () => {
       <div style={{ marginTop: 18 }}>
         <small>Note: Dữ liệu quét được lưu riêng cho từng cont. Bạn có thể đổi cont bằng nút &quot;Đổi cont&quot; hoặc kết thúc lên cont bằng &quot;Kết thúc lên cont&quot;.</small>
       </div>
+      <ClearCacheConfirmModal
+        show={showClearCacheModal}
+        onHide={() => setShowClearCacheModal(false)}
+        cont={selectedCont}
+        onConfirm={handleConfirmClearCache}
+      />
+
     </div>
   );
 };
